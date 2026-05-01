@@ -1,0 +1,11 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY raft/    ./raft/
+COPY proto/   ./proto/
+
+# Entrypoint: start one Raft node using env vars
+CMD ["python", "-c", "import os; from raft.node import RaftNode; from raft.rpc_server import start_server; node_id=os.environ['NODE_ID']; port=int(os.environ['NODE_PORT']); peers_raw=os.environ.get('PEERS',''); data_dir=os.environ.get('DATA_DIR','/data'); peers=[p.strip() for p in peers_raw.split(',') if p.strip()]; node=RaftNode(node_id=node_id, peers=peers, data_dir=data_dir); start_server(node, host='0.0.0.0', port=port)"]

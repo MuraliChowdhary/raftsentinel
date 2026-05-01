@@ -1,0 +1,102 @@
+syntax = "proto3";
+
+package raft;
+
+// ─────────────────────────────────────────────
+// Service exposed by every Raft node
+// ─────────────────────────────────────────────
+service RaftNode {
+  // Leader election
+  rpc RequestVote    (VoteRequest)     returns (VoteResponse);
+
+  // Log replication + heartbeat (same RPC, entries can be empty)
+  rpc AppendEntries  (AppendRequest)   returns (AppendResponse);
+
+  // Called by gateways to submit a batched increment
+  rpc BatchIncrement (BatchRequest)    returns (BatchResponse);
+
+  // Called by AI engine to update a merchant's rate limit
+  rpc SetLimit       (SetLimitRequest) returns (SetLimitResponse);
+
+  // Called by gateways/clients to read state (linearizable)
+  rpc ReadState      (ReadRequest)     returns (ReadResponse);
+}
+
+// ─────────────────────────────────────────────
+// Leader Election
+// ─────────────────────────────────────────────
+message VoteRequest {
+  int32  term            = 1;  // candidate's current term
+  string candidate_id    = 2;  // who is asking for the vote
+  int32  last_log_index  = 3;  // index of candidate's last log entry
+  int32  last_log_term   = 4;  // term of candidate's last log entry
+}
+
+message VoteResponse {
+  int32 term         = 1;  // responder's current term (so candidate can update)
+  bool  vote_granted = 2;
+}
+
+// ─────────────────────────────────────────────
+// Log Replication + Heartbeat
+// ─────────────────────────────────────────────
+message LogEntry {
+  int32  index   = 1;
+  int32  term    = 2;
+  string command = 3;  // JSON-encoded command string
+}
+
+message AppendRequest {
+  int32           term           = 1;  // leader's term
+  string          leader_id      = 2;
+  int32           prev_log_index = 3;  // index of entry just before new ones
+  int32           prev_log_term  = 4;  // term of prev_log_index entry
+  repeated LogEntry entries      = 5;  // empty for heartbeat
+  int32           leader_commit  = 6;  // leader's commit_index
+}
+
+message AppendResponse {
+  int32 term        = 1;  // follower's current term
+  bool  success     = 2;
+  int32 match_index = 3;  // highest index follower now has (on success)
+}
+
+// ─────────────────────────────────────────────
+// Gateway → Raft: Batched Increment
+// ─────────────────────────────────────────────
+message BatchRequest {
+  // merchant_id → number of requests buffered in this window
+  map<string, int32> increments = 1;
+}
+
+message BatchResponse {
+  map<string, int32>  new_counts = 1;  // committed counts after increment
+  map<string, int32>  limits     = 2;  // current limit per merchant
+  repeated string     blocked    = 3;  // merchant IDs now over their limit
+}
+
+// ─────────────────────────────────────────────
+// AI Engine → Raft: Set Adaptive Limit
+// ─────────────────────────────────────────────
+message SetLimitRequest {
+  string merchant_id  = 1;
+  int32  new_limit    = 2;
+  int32  ttl_seconds  = 3;  // revert to default after this many seconds
+}
+
+message SetLimitResponse {
+  bool   success    = 1;
+  string message    = 2;
+}
+
+// ─────────────────────────────────────────────
+// Read State (linearizable read via leader)
+// ─────────────────────────────────────────────
+message ReadRequest {
+  repeated string merchant_ids = 1;  // empty = return all
+}
+
+message ReadResponse {
+  map<string, int32> counts = 1;
+  map<string, int32> limits = 2;
+}

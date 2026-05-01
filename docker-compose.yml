@@ -1,0 +1,174 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────
+# RaftSentinel — full local cluster
+#
+# Services:
+#   node_1 … node_5  — Raft consensus nodes
+#   gateway_1/2      — API gateways (merchants call these)
+#   ai_engine        — anomaly detection + adaptive limits
+#
+# All nodes share one Docker network: raft_net
+# ─────────────────────────────────────────────────────────
+
+networks:
+  raft_net:
+    driver: bridge
+
+services:
+
+  # ── RAFT NODES ─────────────────────────────────────────
+
+  node_1:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.node
+    container_name: raft_node_1
+    environment:
+      NODE_ID:   node_1
+      NODE_PORT: "50051"
+      PEERS:     "node_2:50052,node_3:50053,node_4:50054,node_5:50055"
+      DATA_DIR:  /data
+    ports:
+      - "50051:50051"
+    volumes:
+      - node1_data:/data
+    networks:
+      - raft_net
+    restart: on-failure
+
+  node_2:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.node
+    container_name: raft_node_2
+    environment:
+      NODE_ID:   node_2
+      NODE_PORT: "50052"
+      PEERS:     "node_1:50051,node_3:50053,node_4:50054,node_5:50055"
+      DATA_DIR:  /data
+    ports:
+      - "50052:50052"
+    volumes:
+      - node2_data:/data
+    networks:
+      - raft_net
+    restart: on-failure
+
+  node_3:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.node
+    container_name: raft_node_3
+    environment:
+      NODE_ID:   node_3
+      NODE_PORT: "50053"
+      PEERS:     "node_1:50051,node_2:50052,node_4:50054,node_5:50055"
+      DATA_DIR:  /data
+    ports:
+      - "50053:50053"
+    volumes:
+      - node3_data:/data
+    networks:
+      - raft_net
+    restart: on-failure
+
+  node_4:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.node
+    container_name: raft_node_4
+    environment:
+      NODE_ID:   node_4
+      NODE_PORT: "50054"
+      PEERS:     "node_1:50051,node_2:50052,node_3:50053,node_5:50055"
+      DATA_DIR:  /data
+    ports:
+      - "50054:50054"
+    volumes:
+      - node4_data:/data
+    networks:
+      - raft_net
+    restart: on-failure
+
+  node_5:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.node
+    container_name: raft_node_5
+    environment:
+      NODE_ID:   node_5
+      NODE_PORT: "50055"
+      PEERS:     "node_1:50051,node_2:50052,node_3:50053,node_4:50054"
+      DATA_DIR:  /data
+    ports:
+      - "50055:50055"
+    volumes:
+      - node5_data:/data
+    networks:
+      - raft_net
+    restart: on-failure
+
+  # ── API GATEWAYS ────────────────────────────────────────
+
+  gateway_1:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.gateway
+    container_name: raft_gateway_1
+    environment:
+      GATEWAY_ID: gateway_1
+      RAFT_NODES: "node_1:50051,node_2:50052,node_3:50053,node_4:50054,node_5:50055"
+    ports:
+      - "8001:8000"
+    networks:
+      - raft_net
+    depends_on:
+      - node_1
+      - node_2
+      - node_3
+    restart: on-failure
+
+  gateway_2:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.gateway
+    container_name: raft_gateway_2
+    environment:
+      GATEWAY_ID: gateway_2
+      RAFT_NODES: "node_1:50051,node_2:50052,node_3:50053,node_4:50054,node_5:50055"
+    ports:
+      - "8002:8000"
+    networks:
+      - raft_net
+    depends_on:
+      - node_1
+      - node_2
+      - node_3
+    restart: on-failure
+
+  # ── AI ENGINE ───────────────────────────────────────────
+
+  ai_engine:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.ai
+    container_name: raft_ai_engine
+    environment:
+      RAFT_NODES:      "node_1:50051,node_2:50052,node_3:50053,node_4:50054,node_5:50055"
+      SAMPLE_INTERVAL: "5"
+    networks:
+      - raft_net
+    depends_on:
+      - node_1
+      - node_2
+      - node_3
+    restart: on-failure
+
+# ── PERSISTENT VOLUMES ──────────────────────────────────────
+volumes:
+  node1_data:
+  node2_data:
+  node3_data:
+  node4_data:
+  node5_data:
