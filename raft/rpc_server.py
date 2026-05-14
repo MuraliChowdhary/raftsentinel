@@ -1,36 +1,32 @@
 """
 raft/rpc_server.py
 
-HTTP server that receives RPC calls from peers and gateways,
-then delegates to the RaftNode instance.
+KEY FIX: Uses ThreadingHTTPServer instead of HTTPServer.
+The single-threaded HTTPServer processes one request at a time.
+In a Raft cluster, a leader sends AppendEntries to all followers
+simultaneously. If any one of those requests is slow, the single-
+threaded server queues all others — causing cascading timeouts and
+the election storm we saw (terms climbing into the 700s).
 
-Routes:
-  POST /rpc/request_vote     ← from peers during election
-  POST /rpc/append_entries   ← from leader (heartbeat + replication)
-  POST /rpc/batch_increment  ← from gateways
-  POST /rpc/set_limit        ← from AI engine
-  POST /rpc/read_state       ← from gateways / AI engine
-  GET  /status               ← health check
+ThreadingHTTPServer handles each request in its own thread.
 """
 
 import json
 from http.server import HTTPServer, BaseHTTPRequestHandler
+from socketserver import ThreadingMixIn
 from raft.node import RaftNode
 
 
-class RaftHTTPHandler(BaseHTTPRequestHandler):
-    """
-    One handler instance per request.
-    self.server.raft_node is the shared RaftNode for this process.
-    """
+class ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
+    """Multi-threaded HTTP server — one thread per request."""
+    daemon_threads = True   # threads die when the main process dies
 
-    node: RaftNode = None  # set by start_server()
+
+class RaftHTTPHandler(BaseHTTPRequestHandler):
+    node: RaftNode = None
 
     def log_message(self, format, *args):
-        # Silence the default HTTP access log (very noisy in a Raft cluster)
-        pass
-
-    # ── ROUTING ─────────────────────────────────────────────────
+        pass  # silence noisy access log
 
     def do_GET(self):
         if self.path == "/status":
@@ -40,7 +36,6 @@ class RaftHTTPHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self._read_body()
-
         routes = {
             "/rpc/request_vote":    self._handle_request_vote,
             "/rpc/append_entries":  self._handle_append_entries,
@@ -48,66 +43,56 @@ class RaftHTTPHandler(BaseHTTPRequestHandler):
             "/rpc/set_limit":       self._handle_set_limit,
             "/rpc/read_state":      self._handle_read_state,
         }
-
         handler = routes.get(self.path)
         if handler:
             try:
-                result = handler(body)
-                self._json_response(result)
+                self._json_response(handler(body))
             except Exception as e:
                 self._error(500, str(e))
         else:
             self._error(404, f"unknown route: {self.path}")
 
-    # ── RPC HANDLERS ────────────────────────────────────────────
-
-    def _handle_request_vote(self, body: dict) -> dict:
+    def _handle_request_vote(self, body):
         return RaftHTTPHandler.node.handle_request_vote(
-            term           = body["term"],
-            candidate_id   = body["candidate_id"],
-            last_log_index = body["last_log_index"],
-            last_log_term  = body["last_log_term"],
+            term=body["term"], candidate_id=body["candidate_id"],
+            last_log_index=body["last_log_index"],
+            last_log_term=body["last_log_term"],
         )
 
-    def _handle_append_entries(self, body: dict) -> dict:
+    def _handle_append_entries(self, body):
         return RaftHTTPHandler.node.handle_append_entries(
-            term           = body["term"],
-            leader_id      = body["leader_id"],
-            prev_log_index = body["prev_log_index"],
-            prev_log_term  = body["prev_log_term"],
-            entries        = body["entries"],
-            leader_commit  = body["leader_commit"],
+            term=body["term"], leader_id=body["leader_id"],
+            prev_log_index=body["prev_log_index"],
+            prev_log_term=body["prev_log_term"],
+            entries=body["entries"], leader_commit=body["leader_commit"],
         )
 
-    def _handle_batch_increment(self, body: dict) -> dict:
+    def _handle_batch_increment(self, body):
         result = RaftHTTPHandler.node.handle_batch_increment(
             increments=body["increments"]
         )
-        # If this node is not the leader, tell the gateway where to go
         if "error" in result and result["error"] == "not_leader":
             result["redirect"] = RaftHTTPHandler.node.leader_id
         return result
 
-    def _handle_set_limit(self, body: dict) -> dict:
+    def _handle_set_limit(self, body):
         return RaftHTTPHandler.node.handle_set_limit(
-            merchant_id = body["merchant_id"],
-            new_limit   = body["new_limit"],
-            ttl_seconds = body["ttl_seconds"],
+            merchant_id=body["merchant_id"],
+            new_limit=body["new_limit"],
+            ttl_seconds=body["ttl_seconds"],
         )
 
-    def _handle_read_state(self, body: dict) -> dict:
+    def _handle_read_state(self, body):
         return RaftHTTPHandler.node.handle_read_state(
             merchant_ids=body.get("merchant_ids", [])
         )
 
-    # ── HELPERS ─────────────────────────────────────────────────
-
-    def _read_body(self) -> dict:
+    def _read_body(self):
         length = int(self.headers.get("Content-Length", 0))
         raw    = self.rfile.read(length)
         return json.loads(raw.decode("utf-8")) if raw else {}
 
-    def _json_response(self, data: dict, status: int = 200):
+    def _json_response(self, data, status=200):
         body = json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -115,16 +100,12 @@ class RaftHTTPHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _error(self, code: int, message: str):
+    def _error(self, code, message):
         self._json_response({"error": message}, status=code)
 
 
 def start_server(node: RaftNode, host: str, port: int):
-    """
-    Start the HTTP RPC server for this Raft node.
-    Blocks forever (run in a thread or as main).
-    """
     RaftHTTPHandler.node = node
-    server = HTTPServer((host, port), RaftHTTPHandler)
+    server = ThreadingHTTPServer((host, port), RaftHTTPHandler)
     print(f"[{node.node_id}] RPC server listening on {host}:{port}")
     server.serve_forever()

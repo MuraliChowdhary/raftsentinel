@@ -23,9 +23,9 @@ from raft.state_machine import StateMachine
 
 
 # ── TIMING CONSTANTS (all in seconds) ───────────────────────────
-ELECTION_TIMEOUT_MIN  = 0.150   # 150ms
-ELECTION_TIMEOUT_MAX  = 0.300   # 300ms
-HEARTBEAT_INTERVAL    = 0.050   # 50ms  (must be << election timeout)
+ELECTION_TIMEOUT_MIN  = 0.500   # 500ms
+ELECTION_TIMEOUT_MAX  = 1.000   # 1000ms
+HEARTBEAT_INTERVAL    = 0.150   # 150ms (must be << election timeout)
 
 
 class RaftNode:

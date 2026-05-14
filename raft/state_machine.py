@@ -178,18 +178,25 @@ class StateMachine:
 
     # ── BACKGROUND THREADS ──────────────────────────────────────
 
+    WINDOW_SECONDS = 10   # rate limit window — counters reset after this
+
     def _reset_loop(self):
         """
-        Resets all counters every second.
-        This implements the "per second" window for rate limiting.
-        In production you'd use a sliding window — but tumbling windows
-        are simpler and sufficient for demo purposes.
+        Resets all counters every WINDOW_SECONDS.
+        After reset, counts go to 0 — the gateway sync loop detects
+        this and unblocks merchants automatically.
+
+        10 seconds makes the window observable during demos.
+        Set to 1 for strict per-second enforcement in production.
         """
         while True:
-            time.sleep(1.0)
+            time.sleep(self.WINDOW_SECONDS)
             with self.lock:
+                reset_merchants = list(self.blocked)
                 self.counters.clear()
                 self.blocked.clear()
+                if reset_merchants:
+                    print(f"[SM] Window reset — unblocked: {reset_merchants}")
 
     def _ttl_loop(self):
         """
